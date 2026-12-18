@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Feeling the Space: Egomotion-Aware Video Representation for Efficient and Accurate 3D Scene Understanding</title>
+  <meta name="author" content="Shuyao Shi, Kang G. Shin">
+  <meta name="description" content="Motion-MLLM uses video and inertial measurements to estimate distances, room sizes, and spatial relationships in indoor scenes.">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="wrap">
+    <h1>
+      <span class="title">Feeling the Space</span>
+      Egomotion-Aware Video Representation for Efficient and Accurate 3D Scene Understanding
+    </h1>
+    <p class="authors"><span>Shuyao Shi</span> <span>Kang G. Shin</span></p>
+    <p class="affiliation">University of Michigan, Ann Arbor</p>
+    <!-- Once the paper is public, add href="https://arxiv.org/abs/..." to the tag below. -->
+    <a class="paper">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <path d="M14 2v6h6M8 12h8M8 16h6"/>
+      </svg>
+      Paper <small>Coming soon</small>
+    </a>
+  </header>
+
+  <main>
+    <figure id="teaser" aria-label="Motion-MLLM in a simulated room">
+      <video muted loop playsinline controls preload="metadata" poster="assets/teaser.webp"
+             aria-label="A robot moves 1.5 meters toward a chair, then turns 90 degrees right. Its video and IMU signals pass through separate encoders and asymmetric fusion. The chair is now 2 meters to its left."
+             aria-describedby="teaser-caption">
+        <source media="(max-width: 780px)" src="assets/teaser-mobile.mp4" type="video/mp4">
+        <source src="assets/teaser.mp4" type="video/mp4">
+        <img src="assets/teaser.webp" alt="Camera motion connects the first view of a chair to a later view of a plant.">
+      </video>
+      <div class="playback" hidden>
+        <button type="button" aria-label="Play animation">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+            <path class="play" d="M4 2L16 9 4 16Z"/>
+            <path class="pause" d="M3 2H7V16H3ZM11 2H15V16H11Z"/>
+          </svg>
+        </button>
+        <input type="range" min="0" max="12" step="0.01" value="0" aria-label="Animation position in seconds">
+        <span>12 s</span>
+      </div>
+      <figcaption id="teaser-caption" class="text">
+        <p><strong>We perceive space by combining what we see with a sense of our own motion.</strong>
+          Eye and head movements help us understand where objects are relative to one another,
+          while the distance we travel helps us judge the scale of a room.
+          Motion-MLLM applies this principle to video by fusing visual features with inertial measurements
+          of how the camera moves and turns between frames.</p>
+      </figcaption>
+    </figure>
+    <script src="teaser.js" defer></script>
+
+    <section class="tint" id="abstract">
+      <div class="wrap text">
+        <h2>Abstract</h2>
+        <p>Recent Multimodal Large Language Models (MLLMs) have shown high potential for spatial reasoning
+          within 3D scenes. However, they typically rely on computationally expensive 3D representations
+          like point clouds or reconstructed Bird's-Eye View (BEV) maps, or lack physical grounding to
+          resolve ambiguities in scale and size. This paper significantly enhances MLLMs with egomotion
+          modality data, captured by Inertial Measurement Units (IMUs) concurrently with the video.</p>
+        <p>In particular, we propose a novel framework, called <strong>Motion-MLLM</strong>, introducing two
+          key components: (1) a cascaded motion-visual keyframe filtering module that leverages both IMU
+          data and visual features to efficiently select a sparse yet representative set of keyframes, and
+          (2) an asymmetric cross-modal fusion module where motion tokens serve as intermediaries that
+          channel egomotion cues and cross-frame visual context into the visual representation. By grounding
+          visual content in physical egomotion trajectories, <strong>Motion-MLLM</strong> can reason about
+          absolute scale and spatial relationships across the scene.</p>
+        <p>Our extensive evaluation shows that <strong>Motion-MLLM</strong> makes significant improvements
+          in various tasks related to 3D scene understanding and spatial reasoning. Compared to
+          state-of-the-art (SOTA) methods based on video frames and explicit 3D data,
+          <strong>Motion-MLLM</strong> achieves competitive accuracy while running 1.30× and 1.61× faster,
+          respectively.</p>
+      </div>
+    </section>
+
+    <section class="wrap" id="design">
+      <h2>How Motion-MLLM works</h2>
+      <p class="text">Imagine sitting in the green chair in the diagram and facing the computer.
+        Where is the blackboard relative to you? Answering requires connecting views taken as
+        the camera turned around the room. Motion-MLLM uses the camera’s own movement, or <em>egomotion</em>,
+        to connect these views.</p>
+
+      <figure>
+        <a class="diagram" href="assets/architecture.png" aria-label="Open the full-size system diagram">
+          <img src="assets/architecture.png" width="1940" height="1020" loading="lazy"
+               alt="Synchronized IMU readings and video enter the keyframe filter. The fusion module updates the visual tokens, which the language model uses with the question to locate the blackboard.">
+        </a>
+        <figcaption class="note">The diagram reads from bottom to top. Flames mark trainable modules and snowflakes mark frozen ones.</figcaption>
+      </figure>
+
+      <div class="text">
+        <p>Two synchronized streams enter the system. Video frames show what the camera sees.
+          An IMU records acceleration and angular velocity along three axes each. The blue module
+          uses both streams to select keyframes. The green module combines each selected view with
+          motion information. The language model then receives the updated visual tokens alongside
+          the text of the question.</p>
+
+        <h3>1. Cascaded motion-visual keyframe filtering</h3>
+        <p>A camera can spend several seconds facing the same desk and then turn quickly toward
+          the blackboard. Sampling at regular intervals can give the desk most of the frame budget.
+          We keep the first frame and compare each candidate with the last selected keyframe,
+          starting with the least expensive check.</p>
+        <ol class="stages">
+          <li><strong>Motion gate.</strong> We estimate how far the camera moved and turned using
+            the accelerometer and gyroscope. If it moved less than 20 cm <em>and</em> turned
+            less than 15°, we skip the frame before running any visual encoder.</li>
+          <li><strong>Geometric change.</strong> A lightweight tracker follows a sparse set of
+            image points from the last keyframe. We discard candidates whose tracked points shift
+            by less than 15 pixels on average.</li>
+          <li><strong>Visual token comparison.</strong> For the remaining frames, Qwen2.5-VL
+            encodes appearance and VGGT encodes geometry. We combine these features and keep a
+            frame when the cosine distance from the last keyframe exceeds 0.4,
+            measured on pooled features. The full spatial tokens go straight to the fusion module.</li>
+        </ol>
+        <p>On 30 fps video, the motion gate alone selects about 80 keyframes per video.
+          Adding the geometric check reduces that to about 30. The full cascade keeps
+          <strong>about 21 keyframes</strong> and reuses their visual features for fusion.</p>
+
+        <h3>2. Asymmetric cross-modal feature fusion</h3>
+        <p>Keyframes can be far apart in time. A two-layer bidirectional gated recurrent unit
+          (GRU) reads the variable-length sequence of IMU measurements between each pair of
+          consecutive keyframes and produces one motion token. A learned start token represents
+          the first frame. Each keyframe and its motion token share a position index.</p>
+      </div>
+
+      <figure>
+        <a class="diagram" href="assets/fusion.png" aria-label="Open the full-size asymmetric fusion diagram">
+          <img src="assets/fusion.png" width="1940" height="581" loading="lazy"
+               alt="A GRU encodes IMU segments. The first attention layer updates both visual and motion tokens. In the second layer, visual tokens query the updated motion tokens. Only visual tokens leave the module.">
+        </a>
+        <figcaption class="note">Blue arrows trace visual features and orange arrows trace motion features.
+          The two branches of layer 1 feed a single visual output in layer 2.</figcaption>
+      </figure>
+
+      <div class="text">
+        <p><strong>Layer 1 exchanges information in both directions.</strong>
+          Visual tokens query motion tokens for cues about distance and rotation.
+          At the same time, motion tokens query visual tokens across the video, gathering
+          information about the objects visible from different viewpoints.</p>
+        <p><strong>Layer 2 updates only the visual tokens.</strong>
+          Each view can now retrieve information about other views through the updated motion
+          tokens. In the example, this lets the model relate the view of the computer to the
+          later view of the blackboard. The output keeps the original visual token dimensions,
+          so the language model can answer “behind you” without processing extra motion tokens.</p>
+      </div>
+    </section>
+
+    <section class="tint" id="results">
+      <div class="wrap">
+        <h2>Benchmark results</h2>
+        <p class="text">We evaluate one 4.3B-parameter model on five indoor benchmarks.
+          These datasets lack paired IMU recordings, so we synthesize noisy inertial signals
+          from camera poses. At inference, Motion-MLLM receives video and the IMU stream
+          without access to the original camera poses.</p>
+
+        <article class="text" id="vsi-bench">
+          <h3>VSI-Bench</h3>
+          <p>How far apart are two objects? How large is a room? Motion-MLLM averages
+            <strong>58.2 across eight tasks</strong>, 7.6 points above VG LLM-8B.
+            On absolute distance, it improves on Spatial-MLLM by 17.2 points.
+            Both models use the same VGGT geometry encoder.</p>
+          <table aria-label="VSI-Bench scores on two selected tasks and the overall average">
+            <thead>
+              <tr><th scope="col">Model</th><th scope="col">Absolute distance</th><th scope="col">Room size</th><th scope="col">Overall</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">InternVL3-78B</th><td>53.7</td><td>39.5</td><td>48.5</td></tr>
+              <tr><th scope="row">Spatial-MLLM-4B</th><td>34.8</td><td>45.1</td><td>47.0</td></tr>
+              <tr><th scope="row">VG LLM-8B</th><td>37.7</td><td>62.0</td><td>50.6</td></tr>
+              <tr><th scope="row">VLM-3R<sup>†</sup></th><td>49.4</td><td>67.1</td><td>60.9</td></tr>
+              <tr class="ours"><th scope="row">Motion-MLLM-4B</th><td>52.0</td><td>65.8</td><td>58.2</td></tr>
+            </tbody>
+          </table>
+          <p class="table-note">† VLM-3R trained on 208,000 questions generated in the style of VSI-Bench.
+            Motion-MLLM used no such training questions.</p>
+        </article>
+
+        <div class="benchmarks">
+          <article id="scanqa">
+            <h3>ScanQA</h3>
+            <p>Answer questions about an indoor scene. BLEU-4 and CIDEr measure how closely
+              answers match the reference wording on the validation set.</p>
+            <table aria-label="ScanQA validation scores">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">BLEU-4</th><th scope="col">CIDEr</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Spatial-MLLM</th><td>14.8</td><td>91.8</td></tr>
+                <tr><th scope="row">VLM-3R</th><td>15.5</td><td>101.9</td></tr>
+                <tr><th scope="row">Video-3D LLM</th><td>16.2</td><td>102.1</td></tr>
+                <tr><th scope="row">3DRS</th><td>17.2</td><td>104.8</td></tr>
+                <tr class="ours"><th scope="row">Motion-MLLM</th><td>15.8</td><td>100.4</td></tr>
+              </tbody>
+            </table>
+            <p class="takeaway">Motion-MLLM gains <strong>8.6 CIDEr points</strong> over Spatial-MLLM
+              and trails Video-3D LLM by 1.7 points.</p>
+          </article>
+
+          <article id="sqa3d">
+            <h3>SQA3D</h3>
+            <p>Answer from a specified position and facing direction. The test set reports exact
+              match (EM@1) and its refined version (EM@R1).</p>
+            <table aria-label="SQA3D test accuracy">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">EM@1</th><th scope="col">EM@R1</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Spatial-MLLM</th><td>55.9%</td><td>58.7%</td></tr>
+                <tr><th scope="row">VLM-3R</th><td>60.7%</td><td>63.4%</td></tr>
+                <tr><th scope="row">Video-3D LLM</th><td>58.6%</td><td>—</td></tr>
+                <tr><th scope="row">GPT4Scene-HDM</th><td>60.6%</td><td>63.3%</td></tr>
+                <tr class="ours"><th scope="row">Motion-MLLM</th><td>60.2%</td><td>62.4%</td></tr>
+              </tbody>
+            </table>
+            <p class="takeaway">Motion-MLLM answers <strong>60.2%</strong> of questions exactly,
+              4.3 percentage points above Spatial-MLLM and 0.5 below VLM-3R.</p>
+          </article>
+
+          <article id="scanrefer">
+            <h3>ScanRefer</h3>
+            <p>Find the object described in a sentence. Accuracy measures how often the predicted
+              3D box overlaps the target at each intersection-over-union (IoU) threshold.</p>
+            <table aria-label="ScanRefer grounding accuracy at two IoU thresholds">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">Acc@0.25</th><th scope="col">Acc@0.5</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">VG LLM-8B</th><td>57.6%</td><td>50.9%</td></tr>
+                <tr><th scope="row">Video-3D LLM</th><td>58.1%</td><td>51.7%</td></tr>
+                <tr><th scope="row">GPT4Scene-HDM</th><td>62.6%</td><td>57.0%</td></tr>
+                <tr><th scope="row">3DRS</th><td>62.9%</td><td>56.1%</td></tr>
+                <tr class="ours"><th scope="row">Motion-MLLM</th><td>61.4%</td><td>55.3%</td></tr>
+              </tbody>
+            </table>
+            <p class="takeaway">At the stricter threshold, Motion-MLLM reaches <strong>55.3%</strong>,
+              4.4 percentage points above VG LLM-8B.</p>
+            <p class="table-note">For Motion-MLLM and VG LLM-8B, we select the Mask3D proposal
+              that overlaps the predicted box most closely. Motion-MLLM’s own boxes score 45.8% and 19.6%
+              before this step.</p>
+          </article>
+
+          <article id="scan2cap">
+            <h3>Scan2Cap</h3>
+            <p>Describe individual objects in the scene. These scores compare each caption with
+              human descriptions at a 3D box IoU threshold of 0.5.</p>
+            <table aria-label="Scan2Cap captioning scores at IoU 0.5">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">CIDEr</th><th scope="col">BLEU-4</th><th scope="col">ROUGE-L</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">VG LLM-8B</th><td>80.0</td><td>41.5</td><td>62.6</td></tr>
+                <tr><th scope="row">Video-3D LLM</th><td>80.0</td><td>40.2</td><td>61.7</td></tr>
+                <tr><th scope="row">LLaVA-3D</th><td>79.2</td><td>41.1</td><td>63.4</td></tr>
+                <tr><th scope="row">3DRS</th><td>86.1</td><td>41.6</td><td>—</td></tr>
+                <tr class="ours"><th scope="row">Motion-MLLM</th><td>79.0</td><td>41.6</td><td>64.0</td></tr>
+              </tbody>
+            </table>
+            <p class="takeaway">Motion-MLLM ties 3DRS on BLEU-4 and has the highest reported
+              <strong>ROUGE-L score of 64.0</strong> in this comparison. 3DRS leads on CIDEr.</p>
+            <p class="table-note">Higher scores are better across these benchmarks. A dash marks
+              a score the source did not report.</p>
+          </article>
+        </div>
+        <p class="text real-imu"><strong>Real sensor recordings.</strong> We also tested 120 questions
+          across six indoor TUM-VI sequences with real IMU readings. Motion-MLLM averaged 49.0,
+          compared with 39.9 for the strongest baseline, VG LLM-4B.</p>
+      </div>
+    </section>
+
+    <section class="wrap text" id="efficiency">
+      <h2>Cost-effectiveness and ablations</h2>
+      <h3 id="adaptive">ScanQA with adaptive frame selection</h3>
+      <p>Motion-MLLM selects about 21 keyframes and answers a question in <strong>0.61 seconds</strong>.
+        This gives a 1.30× speedup over Spatial-MLLM and a 1.61× speedup over Video-3D LLM.
+        Here we measure exact matches to the reference answers, a separate metric from the
+        BLEU-4 and CIDEr scores above.</p>
+      <table aria-labelledby="adaptive">
+        <thead>
+          <tr><th scope="col">Model</th><th scope="col">Frames</th><th scope="col">Exact match</th><th scope="col">Time ↓</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Spatial-MLLM</th><td>≈23</td><td>25.9%</td><td>0.79 s</td></tr>
+          <tr><th scope="row">Video-3D LLM</th><td>≈18</td><td>29.5%</td><td>0.98 s</td></tr>
+          <tr class="ours"><th scope="row">Motion-MLLM</th><td>≈21</td><td>29.8%</td><td>0.61 s</td></tr>
+        </tbody>
+      </table>
+      <p class="table-note">We time each question on one NVIDIA RTX 4000 Ada GPU at batch size 1,
+        starting with decoded frames and including frame selection. Both baselines use maximum
+        coverage sampling.</p>
+
+      <h3 id="ablations">What do the two modules contribute?</h3>
+      <p>We change one part of the model at a time and track both accuracy and latency.
+        The first two variants still use video. They remove either the IMU signal or
+        the geometric features from VGGT.</p>
+      <table aria-labelledby="ablations">
+        <thead>
+          <tr><th scope="col">Configuration</th><th scope="col">ScanQA EM</th><th scope="col">ScanQA time ↓</th><th scope="col">VSI-Bench</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Without IMU</th><td>26.6%</td><td>0.79 s</td><td>49.0</td></tr>
+          <tr><th scope="row">Without VGGT</th><td>27.5%</td><td>0.70 s</td><td>52.5</td></tr>
+          <tr><th scope="row">All checks on every candidate</th><td>29.8%</td><td>0.96 s</td><td>58.4</td></tr>
+          <tr><th scope="row">One cross-attention layer</th><td>26.1%</td><td>0.60 s</td><td>50.5</td></tr>
+          <tr class="ours"><th scope="row">Motion-MLLM</th><td>29.8%</td><td>0.61 s</td><td>58.2</td></tr>
+        </tbody>
+      </table>
+      <p class="takeaway"><strong>Filtering saves time.</strong> Running all three checks on every
+        candidate sampled at 3 fps takes 0.96 seconds. The cascade cuts that to 0.61 seconds
+        at the same 29.8% ScanQA exact-match accuracy.</p>
+      <p class="takeaway"><strong>Fusion improves spatial reasoning.</strong> Removing the IMU
+        lowers the VSI-Bench average by 9.2 points. With both inputs present, the two-layer
+        design gains 7.7 points over a single cross-attention layer and adds 0.01 seconds
+        per ScanQA question.</p>
+    </section>
+
+    <section class="tint" id="examples">
+      <div class="wrap">
+        <h2>Qualitative examples</h2>
+        <p class="note">Each example shows six frames in video order. We abridge the prompts and show the
+          selected turn sequence for the multiple-choice route question.</p>
+
+        <article class="example" id="route-planning">
+          <h3>Route planning <span>VSI-Bench</span></h3>
+          <div class="filmstrip" role="img" aria-label="Six views of the room show a printer and desk chair, the window, two sofas, and a floor lamp.">
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/route-1.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/route-2.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/route-3.jpg" width="220" height="165" alt="">
+            </div>
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/route-4.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/route-5.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/route-6.jpg" width="220" height="165" alt="">
+            </div>
+          </div>
+          <p class="question">Start at the printer facing the window. To reach the lamp, which way
+            do you turn at the desk chair, the first sofa, and the sofa by the window, in that order?</p>
+          <dl class="answers">
+            <div><dt>Motion-MLLM</dt><dd>Right → Left → Right</dd></div>
+            <div><dt>Ground truth</dt><dd>Right → Left → Right</dd></div>
+          </dl>
+        </article>
+
+        <article class="example" id="absolute-distance">
+          <h3>Absolute distance <span>VSI-Bench</span></h3>
+          <div class="filmstrip" role="img" aria-label="The camera pans across a bedroom, showing the bed, a window, the TV, shelves, and the table.">
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/distance-1.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/distance-2.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/distance-3.jpg" width="220" height="165" alt="">
+            </div>
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/distance-4.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/distance-5.jpg" width="220" height="165" alt="">
+              <img loading="lazy" src="assets/examples/distance-6.jpg" width="220" height="165" alt="">
+            </div>
+          </div>
+          <p class="question">What is the distance between the closest points of the table and the bed?</p>
+          <dl class="answers">
+            <div><dt>Motion-MLLM</dt><dd>2.05 m</dd></div>
+            <div><dt>Ground truth</dt><dd>1.9 m</dd></div>
+          </dl>
+        </article>
+
+        <article class="example" id="object-captioning">
+          <h3>Object captioning <span>Scan2Cap</span></h3>
+          <div class="filmstrip" role="img" aria-label="Six views of a bedroom show a chair, a bed, a dresser outlined in blue in the fifth frame, and a white door.">
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/caption-1.jpg" width="220" height="164" alt="">
+              <img loading="lazy" src="assets/examples/caption-2.jpg" width="220" height="164" alt="">
+              <img loading="lazy" src="assets/examples/caption-3.jpg" width="220" height="164" alt="">
+            </div>
+            <div class="strip">
+              <img loading="lazy" src="assets/examples/caption-4.jpg" width="220" height="164" alt="">
+              <img loading="lazy" src="assets/examples/caption-5.jpg" width="220" height="164" alt="">
+              <img loading="lazy" src="assets/examples/caption-6.jpg" width="220" height="164" alt="">
+            </div>
+          </div>
+          <p class="question">Describe the object at [1.28, −1.38, 0.67].</p>
+          <p class="note">The blue box in the fifth frame marks the target object.</p>
+          <dl class="answers captions">
+            <div>
+              <dt>Motion-MLLM</dt>
+              <dd>A white dresser is located against the wall on the right side of the bed, and it is
+                located to the left of the white door.</dd>
+            </div>
+            <div>
+              <dt>Ground truth</dt>
+              <dd>A white dresser is between the wall and the bed. It is in the right corner.</dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

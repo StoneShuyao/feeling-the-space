@@ -1,0 +1,73 @@
+// The same scene is pre-rendered in two layouts, so playback needs no WebGL.
+(() => {
+  const root = document.querySelector('#teaser');
+  const film = root.querySelector('video');
+  const controls = root.querySelector('.playback');
+  const toggle = controls.querySelector('button');
+  const seek = controls.querySelector('input');
+  const mobile = matchMedia('(max-width: 780px)');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let playing = !reduced.matches;
+  let visible = true;
+  let scrubbing = false;
+
+  function updateToggle() {
+    const action = film.paused ? 'Play' : 'Pause';
+    toggle.setAttribute('aria-label', action + ' animation');
+    toggle.title = action;
+    toggle.classList.toggle('playing', !film.paused);
+  }
+  function syncPlayback() {
+    if (playing && visible && !scrubbing) {
+      film.play().catch(() => updateToggle());
+    } else {
+      film.pause();
+    }
+  }
+  function selectLayout() {
+    const position = film.currentTime;
+    const base = mobile.matches ? 'assets/teaser-mobile' : 'assets/teaser';
+    film.poster = base + '.webp';
+    film.onloadedmetadata = () => {
+      seek.max = film.duration;
+      if (position) film.currentTime = position;
+      syncPlayback();
+    };
+    film.src = base + '.mp4';
+  }
+  film.controls = false;
+  controls.hidden = false;
+  film.addEventListener('play', updateToggle);
+  film.addEventListener('pause', updateToggle);
+  film.addEventListener('timeupdate', () => {
+    if (!scrubbing) seek.value = film.currentTime;
+    seek.setAttribute('aria-valuetext', film.currentTime.toFixed(1) + ' seconds');
+  });
+  film.addEventListener('error', () => { controls.hidden = true; });
+  toggle.addEventListener('click', () => {
+    playing = film.paused;
+    syncPlayback();
+  });
+  seek.addEventListener('input', () => {
+    scrubbing = true;
+    film.pause();
+    film.currentTime = Number(seek.value);
+  });
+  seek.addEventListener('change', () => {
+    scrubbing = false;
+    syncPlayback();
+  });
+  mobile.addEventListener('change', selectLayout);
+  reduced.addEventListener('change', () => {
+    playing = !reduced.matches;
+    syncPlayback();
+  });
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      syncPlayback();
+    }).observe(film);
+  }
+  updateToggle();
+  selectLayout();
+})();
