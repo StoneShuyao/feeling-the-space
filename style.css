@@ -39,7 +39,7 @@ h1 {
   letter-spacing: -.05em;
   line-height: 1.08;
 }
-.authors { display: flex; justify-content: center; align-items: center; }
+.authors, .venue { display: flex; justify-content: center; align-items: center; }
 .authors {
   margin-top: 22px;
   gap: 1.3em;
@@ -48,6 +48,16 @@ h1 {
   font-weight: 500;
 }
 .affiliation { color: var(--muted); }
+.venue {
+  margin-top: 14px;
+  gap: .32em;
+  color: var(--ink);
+  font-size: clamp(1.4rem, 2.4vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+}
+.venue img { width: 1.6em; }
 .paper {
   display: inline-flex;
   align-items: center;
