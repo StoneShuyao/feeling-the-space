@@ -11,15 +11,10 @@ The figure above the abstract uses `assets/teaser.mp4` on desktop and
 The page pauses the loop off screen and respects reduced-motion preferences.
 The animation illustrates spatial reasoning using a simulated trajectory and scene geometry.
 
-## Enable the Paper link
+## Paper links
 
-In `index.html`, change the opening tag `<a class="paper">` to the following, replacing `ARXIV_ID` with the actual identifier.
-
-```html
-<a class="paper" href="https://arxiv.org/abs/ARXIV_ID">
-```
-
-The stylesheet hides “Coming soon” when the link is present. Until then, leave the `href` attribute off entirely.
+The header links to the [paper PDF](https://arxiv.org/pdf/2603.17980) and
+[arXiv abstract](https://arxiv.org/abs/2603.17980). Both URLs follow the latest version.
 
 ## Publish the site
 
